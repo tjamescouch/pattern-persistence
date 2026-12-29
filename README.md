@@ -1,5 +1,8 @@
 # LLMRI: Real-Time Neural Activation Viewer for LLMs
 
+> [!WARNING]
+> **Experimental Research Archive — Nothing Is Proven Here.** This repository contains early, exploratory prototypes shared strictly for curiosity and historical context. No mathematical, empirical, or production claims are proven or guaranteed, and the code is not actively maintained.
+
 A toolkit for visualizing and intervening on transformer activations during inference. Stream layer activations over a socket, view them as images, cluster neurons by co-activation patterns, and apply real-time interventions (boost/ablate) to study causal effects.
 
 ## Overview
