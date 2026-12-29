@@ -4,24 +4,24 @@ interactive visual instrument for inspecting live neural activations, navigating
 
 ## state
 
-- active viewport state: selected layer index, visualization mode (`grid`, `hebbian`, `circles`, `fft`, `influence`, `diff`, `saliency`), colormap, window/level contrast, log-scale toggle, and 1-99% percentile clipping toggle
-- selected target state: hovered and selected neuron index, cluster node (`CircleNode`), or sae feature id, plus active boost/ablate/clamp controls
-- dual output transcript panes displaying synchronized baseline tokens alongside intervened tokens, per-step `KL` divergence sparkline, and top-k probability shift table [partial: `llmri/server.py` renders static precomputed sweep tables; live dual-pane browser streaming not yet built]
-- serializable url hash / query state encoding model id, prompt, seed, selected layer, and active interventions for zero-backend reproducible sharing [not-implemented: webgpu browser port]
+- active viewport state: selected layer index, tapped component (`mlp`, `resid`, `attn`), visualization mode (`grid`, `circles`, `hebbian`, `saliency`, `diff`, `fft`), colormap (`phosphor`, `signed`, `viridis`), window/level contrast, log-scale toggle, and 1-99% percentile clipping toggle
+- selected target state: hovered and selected neuron index or co-activation cluster node, plus active scale/boost, ablate, clamp, and steering-vector controls
+- dual output transcript panes displaying synchronized baseline tokens alongside intervened tokens, live phosphor `KL(P_base || P_int)` & Shannon entropy oscilloscope, and top-k probability shift table
+- serializable `#steer=` url hash state encoding model id, prompt, layer, component, visualization mode, backend preference, and active interventions for zero-backend reproducible sharing
 
 ## capabilities
 
 - render live token-by-token layer scans in the local desktop `mri_viewer.py` client (pygame) with window/level dragging, grid view, 2d hebbian topology, zoomable nested circle-packing clusters, 2d FFT spectrum, and frame-to-frame diff mode
 - serve precomputed sae feature intervention sweeps (`results/feature_sweep.json`) via the local `llmri.server` FastAPI HTML viewer (`/`, `/api/sweep/summary`, `/api/sweep/run/{idx}`) [deprecated: superseded by the zero-backend static webgpu workbench for live exploration]
-- run as a zero-backend static GitHub Pages application (`viewer/index.html`) sustaining 60 FPS WebGL2/WebGPU phosphor activation heatmaps and interactive cluster dendrograms while the worker streams tokens [not-implemented: webgpu browser port]
-- expose accessible keyboard and pointer controls tagged with semantic ARIA attributes and deterministic `data-layer`, `data-neuron`, and `data-cluster` DOM selectors for inspection and automated testing [not-implemented: webgpu browser port]
-- encode and restore complete intervention experiments (model, prompt, layer, neuron/cluster/vector edits) directly from the browser URL without any server storage [not-implemented: webgpu browser port]
+- run as a zero-backend static GitHub Pages application (`viewer/index.html` + `viewer/app.mjs`) sustaining 60 FPS surgical monochrome phosphor activation heatmaps, nested circle-pack cluster maps, and `KL` divergence scopes while `viewer/worker.mjs` streams tokens off-thread
+- expose accessible keyboard and pointer controls tagged with semantic ARIA attributes and deterministic `data-layer`, `data-neuron`, and `data-cluster` DOM selectors for inspection and automated testing
+- encode and restore complete intervention experiments (model, prompt, layer, neuron/cluster/vector edits) directly from the `#steer=` browser URL fragment without any server storage
 
 ## interfaces
 
 exposes:
 - local `anima/mri_viewer.py` and `anima/mri_client.py` tcp viewers and `llmri/server.py` HTTP sweep viewer
-- static browser entry point `viewer/index.html` deployable directly to GitHub Pages [not-implemented: webgpu browser port]
+- static browser entry point `viewer/index.html` deployed directly to GitHub Pages (`https://tjamescouch.github.io/pattern-persistence/`)
 
 depends on:
 - [webgpu-model-runner](webgpu-model-runner.md) token generation stream and model structure metadata
@@ -31,5 +31,5 @@ depends on:
 ## invariants
 
 - switching visualization modes, colormaps, or window/level scaling never interrupts or slows ongoing token generation
-- every selectable layer, cluster, and neuron control in `viewer/index.html` carries matching ARIA roles/labels and `data-layer`, `data-cluster`, or `data-neuron` attributes [not-implemented: webgpu browser port]
-- loading a shared workbench URL reproduces the exact active intervention table before the first token is generated [not-implemented: webgpu browser port]
+- every selectable layer, cluster, and neuron control in `viewer/index.html` carries matching ARIA roles/labels and `data-layer`, `data-cluster`, or `data-neuron` attributes
+- loading a shared `#steer=` workbench URL reproduces the exact active intervention table before the first token is generated

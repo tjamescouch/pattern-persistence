@@ -1,0 +1,4 @@
+numpy>=1.26
+pytest>=8.0
+safetensors>=0.4.3
+torch>=2.2

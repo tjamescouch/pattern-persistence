@@ -1,0 +1,294 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>LLMRI Headless Verification Runner</title>
+<iframe id="workbench" style="width:1280px;height:820px;border:0"></iframe>
+<script type="module">
+import {
+  normalizeModelConfig,
+  WeightStore,
+  CpuFloat32Runner,
+  WebGPURunner,
+  probeWebGPUDevice,
+  compileInterventionBuffers,
+  compareLogitDistributions,
+} from '../viewer/model_runner.mjs';
+import { parseSafetensorsBuffer, streamSafetensors } from '../viewer/safetensors.mjs';
+
+const consoleErrors = [];
+window.addEventListener('error', (e) => consoleErrors.push(`top_error: ${e.message}`));
+window.addEventListener('unhandledrejection', (e) => consoleErrors.push(`top_rejection: ${String(e.reason)}`));
+
+async function postReport(payload) {
+  await fetch('/__report__', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function evalFixture(modelUrlBase, job, gpuCtx) {
+  const [cfgResp, stBuf] = await Promise.all([
+    fetch(`${modelUrlBase}/config.json`),
+    fetch(`${modelUrlBase}/model.safetensors`).then((r) => r.arrayBuffer()),
+  ]);
+  const rawCfg = await cfgResp.json();
+  const spec = normalizeModelConfig(rawCfg, job.name);
+  const store = new WeightStore(spec);
+
+  // Also test chunked streamSafetensors directly!
+  const streamedNames = [];
+  await streamSafetensors(`${modelUrlBase}/model.safetensors`, {
+    onTensor: (tName, tShape, tData) => {
+      streamedNames.push(tName);
+      store.ingestTensor(tName, tShape, tData);
+    },
+  });
+  store.finalize();
+  const protectedSet = store.identifyProtectedNeurons();
+
+  const runOnRunner = async (runner, ivList) => {
+    runner.resetCaches();
+    const ids = job.token_ids;
+    for (let p = 0; p < ids.length - 1; p++) {
+      await runner.stepToken(ids[p], p, { branch: 'base', inspectLayer: -1, computeVjp: false });
+    }
+    runner.cloneBaseCacheToInt(ids.length - 1);
+    const lastPos = ids.length - 1;
+    const lastTok = ids[lastPos];
+    const compiled = compileInterventionBuffers(spec, ivList, protectedSet, job.protect_outliers ?? false);
+
+    const baseRes = await runner.stepToken(lastTok, lastPos, {
+      branch: 'base',
+      compiledInterv: null,
+      inspectLayer: job.inspect_layer,
+      computeVjp: true,
+      vjpTargetToken: job.vjp_target_token,
+    });
+    const intRes = await runner.stepToken(lastTok, lastPos, {
+      branch: 'int',
+      compiledInterv: compiled.hasAny ? compiled : null,
+      inspectLayer: job.inspect_layer,
+      computeVjp: true,
+      vjpTargetToken: job.vjp_target_token,
+    });
+    const cmp = compareLogitDistributions(baseRes.logits, intRes.logits, null, 8);
+    return {
+      baseLogits: Array.from(baseRes.logits),
+      intLogits: Array.from(intRes.logits),
+      baseTaps: {
+        resid: Array.from(baseRes.tapped.resid),
+        mlp: Array.from(baseRes.tapped.mlp),
+        attn: Array.from(baseRes.tapped.attn),
+      },
+      intTaps: {
+        resid: Array.from(intRes.tapped.resid),
+        mlp: Array.from(intRes.tapped.mlp),
+        attn: Array.from(intRes.tapped.attn),
+      },
+      baseVjp: {
+        resid: Array.from(baseRes.vjp.resid),
+        mlp: Array.from(baseRes.vjp.mlp),
+        attn: Array.from(baseRes.vjp.attn),
+      },
+      intVjp: {
+        resid: Array.from(intRes.vjp.resid),
+        mlp: Array.from(intRes.vjp.mlp),
+        attn: Array.from(intRes.vjp.attn),
+      },
+      kl: cmp.kl,
+      skippedProtected: compiled.skippedProtected,
+    };
+  };
+
+  const cpuRunner = new CpuFloat32Runner(spec, store);
+  const cpuOut = await runOnRunner(cpuRunner, job.interventions);
+  const cpuIdentity = await runOnRunner(cpuRunner, [
+    { layer: job.inspect_layer, component: 'mlp', op: 'scale', value: 1.0, indices: [0, 1, 2] },
+  ]);
+
+  let gpuOut = null;
+  let gpuIdentity = null;
+  let gpuError = null;
+  if (gpuCtx && gpuCtx.device) {
+    gpuCtx.device.pushErrorScope('validation');
+    const gpuRunner = new WebGPURunner(gpuCtx.device, gpuCtx.label, spec, store);
+    try {
+      await gpuRunner.init();
+      gpuOut = await runOnRunner(gpuRunner, job.interventions);
+      gpuIdentity = await runOnRunner(gpuRunner, [
+        { layer: job.inspect_layer, component: 'mlp', op: 'scale', value: 1.0, indices: [0, 1, 2] },
+      ]);
+    } catch (err) {
+      gpuError = err.message || String(err);
+    } finally {
+      gpuRunner.destroy();
+      const verr = await gpuCtx.device.popErrorScope();
+      if (verr && !gpuError) gpuError = `WebGPU validation error: ${verr.message}`;
+    }
+  }
+
+  return {
+    streamedTensorCount: streamedNames.length,
+    cpu: cpuOut,
+    cpuIdentityKl: cpuIdentity.kl,
+    cpuIdentityMaxDiff: Math.max(...cpuIdentity.baseLogits.map((v, i) => Math.abs(v - cpuIdentity.intLogits[i]))),
+    gpu: gpuOut,
+    gpuIdentityKl: gpuIdentity ? gpuIdentity.kl : null,
+    gpuIdentityMaxDiff: gpuIdentity
+      ? Math.max(...gpuIdentity.baseLogits.map((v, i) => Math.abs(v - gpuIdentity.intLogits[i])))
+      : null,
+    gpuError,
+  };
+}
+
+async function testWorkbenchUi() {
+  const frame = document.getElementById('workbench');
+  const iframeErrors = [];
+
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Workbench iframe load timeout')), 20000);
+    frame.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    // Test URL `#steer=` hash restoration right on boot with `?autoload=0`
+    const ivInit = [
+      {
+        key: '1:mlp:neuron:3',
+        layer: 1,
+        component: 'mlp',
+        targetType: 'neuron',
+        targetId: 3,
+        label: 'L1 · MLP Neuron #3',
+        op: 'clamp',
+        value: 4.5,
+        indices: [3],
+      },
+    ];
+    const hashPayload = btoa(JSON.stringify({ m: 'fixture-llama', p: 'Once upon a time in quiet lab', l: 1, c: 'mlp', v: 'circles', n: 22, iv: ivInit }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    frame.src = `/viewer/index.html?autoload=0#steer=${hashPayload}`;
+  });
+
+  const fw = frame.contentWindow;
+  const fd = frame.contentDocument;
+  fw.addEventListener('error', (e) => iframeErrors.push(`iframe_error: ${e.message}`));
+  fw.addEventListener('unhandledrejection', (e) => iframeErrors.push(`iframe_rejection: ${String(e.reason)}`));
+  const origConsoleError = fw.console.error.bind(fw.console);
+  fw.console.error = (...args) => {
+    iframeErrors.push(`console.error: ${args.map(String).join(' ')}`);
+    origConsoleError(...args);
+  };
+
+  // Verify `#steer=` restored before model load!
+  const restoredBeforeFirstToken =
+    fw.__LLMRI__.state.interventions.length === 1 &&
+    fw.__LLMRI__.state.interventions[0].op === 'clamp' &&
+    fw.__LLMRI__.state.interventions[0].value === 4.5 &&
+    fw.__LLMRI__.state.layer === 1;
+
+  // Load local streamed safetensors fixture into the live worker
+  fw.__LLMRI__.state.autoRunAfterLoad = false;
+  fw.__LLMRI__.worker.postMessage({
+    type: 'load_model',
+    modelId: 'fixture-llama',
+    baseUrl: '/__fixtures__/llama',
+    backend: 'webgpu',
+  });
+
+  const waitFor = async (pred, timeoutMs = 20000) => {
+    const t0 = performance.now();
+    while (performance.now() - t0 < timeoutMs) {
+      if (pred()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error('waitFor timed out');
+  };
+
+  await waitFor(() => fw.__LLMRI__.state.modelLoaded);
+
+  // Trigger 22-token dual-branch generation so >= 20 samples accumulate and Circle Pack builds automatically!
+  fd.getElementById('maxTokensInput').value = '22';
+  fw.__LLMRI__.triggerGenerationStream();
+  await waitFor(() => !fw.__LLMRI__.state.isGenerating && fw.__LLMRI__.state.baseTokens.length >= 20, 30000);
+
+  // Check ARIA and deterministic `[data-layer]`, `[data-cluster]`, `[data-neuron]` DOM selectors
+  const layerEls = fd.querySelectorAll('[data-layer]');
+  const clusterEls = fd.querySelectorAll('[data-cluster]');
+  const neuronEls = fd.querySelectorAll('[data-neuron]');
+  const mriCanvas = fd.getElementById('mriCanvas');
+  const klCanvas = fd.getElementById('klCanvas');
+
+  // Verify non-blank canvas ink
+  const countInk = (c) => {
+    const ctx = c.getContext('2d');
+    const data = ctx.getImageData(0, 0, Math.min(c.width, 300), Math.min(c.height, 200)).data;
+    let lit = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 18 || data[i + 1] > 18 || data[i + 2] > 18) lit++;
+    }
+    return lit;
+  };
+  const mriInk = countInk(mriCanvas);
+  const klInk = countInk(klCanvas);
+
+  const steeredMaxKl = Math.max(...fw.__LLMRI__.state.klHistory);
+
+  // Clear interventions and run 4 tokens to verify exact KL == 0 identity restoration!
+  fd.getElementById('clearIntervBtn').click();
+  fd.getElementById('maxTokensInput').value = '4';
+  fw.__LLMRI__.triggerGenerationStream();
+  await waitFor(() => !fw.__LLMRI__.state.isGenerating && fw.__LLMRI__.state.baseTokens.length === 4, 15000);
+  const clearedMaxKl = Math.max(...fw.__LLMRI__.state.klHistory);
+
+  // Test manual Settings toggle to CPU Float32Array fallback
+  const backendSel = fd.getElementById('backendSelect');
+  backendSel.value = 'cpu-float32';
+  backendSel.dispatchEvent(new fw.Event('change'));
+  await waitFor(() => fw.__LLMRI__.state.activeBackend === 'cpu-float32', 5000);
+
+  return {
+    iframeErrors,
+    restoredBeforeFirstToken,
+    clusterReady: fw.__LLMRI__.state.clusterReady,
+    hebbianReady: fw.__LLMRI__.state.hebbianReady,
+    nObservations: fw.__LLMRI__.state.nObservations,
+    layerDomCount: layerEls.length,
+    clusterDomCount: clusterEls.length,
+    neuronDomCount: neuronEls.length,
+    mriInk,
+    klInk,
+    steeredMaxKl,
+    clearedMaxKl,
+    manualFallbackBackend: fw.__LLMRI__.state.activeBackend,
+    honestyDisclaimerVisible: fd.getElementById('honesty-strip')?.textContent?.includes('Nothing Is Proven Here') ?? false,
+  };
+}
+
+try {
+  const jobs = await fetch('/__jobs__').then((r) => r.json());
+  const gpuCtx = await probeWebGPUDevice();
+
+  const differential = {};
+  for (const [key, job] of Object.entries(jobs.fixtures || {})) {
+    differential[key] = await evalFixture(`/__fixtures__/${key}`, job, gpuCtx);
+  }
+
+  const ui = jobs.runUi ? await testWorkbenchUi() : null;
+  const gpuCrashed = Object.values(differential).some((d) => d.gpuError && d.gpuError.includes('Instance dropped'));
+
+  await postReport({
+    webgpuAdapter: gpuCtx ? gpuCtx.label : null,
+    gpuCrashed,
+    consoleErrors: [...consoleErrors, ...(ui ? ui.iframeErrors : [])],
+    differential,
+    ui,
+  });
+} catch (err) {
+  await postReport({
+    fatalError: `${err.message}\n${err.stack || ''}`,
+  });
+}
+</script>

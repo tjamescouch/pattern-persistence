@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#070708">
+<title>O/LLMRI — Live Neural Activation &amp; Causal Intervention Workbench</title>
+<meta name="description" content="Zero-backend .sel-to-WebGPU live transformer neural activation viewer, hierarchical co-activation circle-packing map, and causal intervention scope.">
+<link rel="canonical" href="https://tjamescouch.github.io/pattern-persistence/">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#070708;color:#e4e4e7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden}
+#app{display:grid;grid-template-rows:38px 26px minmax(0,1fr) 24px;height:100vh;height:100dvh}
+
+/* Top Header */
+header{display:flex;align-items:center;gap:7px;padding:0 12px;border-bottom:1px solid #1c1c20;background:#050506;overflow-x:auto;scrollbar-width:none}
+.brand{font-weight:700;letter-spacing:1.8px;color:#fff;font-size:12.5px;white-space:nowrap;margin:0}
+.brand span{color:#666;font-weight:400}
+.sep{width:1px;height:16px;background:#222226;flex:none}
+select,button,input[type="text"],input[type="number"]{background:#0d0d0f;color:#d4d4d8;border:1px solid #2a2a30;padding:3px 8px;font:inherit;border-radius:2px;white-space:nowrap}
+select,button{cursor:pointer}
+select:hover,button:hover{border-color:#8a8a94;color:#fff}
+button.primary{background:#fff;color:#000;border-color:#fff;font-weight:700}
+button.primary:hover{background:#d4d4d8;border-color:#d4d4d8;color:#000}
+button[aria-pressed="true"],button[aria-selected="true"],button.active{border-color:#fff;color:#fff;background:#1a1a1e}
+button.danger{border-color:#4b2323;color:#fca5a5}
+button.danger:hover{border-color:#f87171;color:#fff;background:#2a1215}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+#ledger{margin-left:auto;color:#92929b;font-size:11px;white-space:nowrap;display:flex;align-items:center;gap:10px}
+#ledger b{color:#fff;font-weight:600}
+
+/* Scientific Honesty Disclaimer Banner */
+#honesty-strip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;border-bottom:1px solid #1c1c20;background:#0a0a0c;color:#9e9ea8;font-size:10.5px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+#honesty-strip strong{color:#e4e4e7;letter-spacing:.3px}
+#progress-pill{color:#fff;font-variant-numeric:tabular-nums}
+
+/* Main Three-Zone Grid */
+main{display:grid;grid-template-columns:minmax(310px,26vw) minmax(0,1fr) minmax(300px,26vw);min-height:0}
+
+/* Left Column: Prompt, Layer Selector, Causal Intervention Controls */
+#left{display:grid;grid-template-rows:auto auto minmax(0,1fr);border-right:1px solid #1c1c20;min-height:0;background:#060607}
+.pane-bar{display:flex;align-items:center;justify-content:space-between;padding:0 10px;height:25px;border-bottom:1px solid #18181c;background:#09090b;color:#8e8e98;font-size:10.5px;letter-spacing:.7px;gap:6px}
+.pane-section{padding:9px 11px;border-bottom:1px solid #18181c}
+#promptInput{width:100%;height:62px;background:#040405;color:#f4f4f5;border:1px solid #242429;border-radius:2px;resize:none;padding:6px 8px;font:11.5px/1.45 inherit}
+.row-controls{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap}
+.row-controls label{color:#8e8e98;font-size:10.5px;display:inline-flex;align-items:center;gap:4px}
+input[type="range"]{accent-color:#ffffff;cursor:pointer;height:14px}
+
+/* Layer Matrix Strip ([data-layer]) */
+#layerStrip{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px;max-height:76px;overflow-y:auto}
+.layer-btn{min-width:28px;padding:2px 4px;font-size:10px;text-align:center;background:#0b0b0d;border:1px solid #232329;color:#9e9ea8;font-variant-numeric:tabular-nums}
+.layer-btn[aria-selected="true"]{background:#fff;color:#000;border-color:#fff;font-weight:700}
+.layer-btn.edited{box-shadow:inset 0 -2px 0 #fff}
+
+/* Target & Causal Intervention Inspector */
+#intervenePane{display:grid;grid-template-rows:25px auto minmax(0,1fr);min-height:0}
+#targetInspector{padding:9px 11px;border-bottom:1px solid #18181c;background:#08080a}
+.target-title{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:11px}
+.target-title b{color:#fff}
+.badge{font-size:9.5px;padding:1px 5px;border:1px solid #32323a;border-radius:2px;color:#b4b4be;background:#111114}
+.op-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:7px}
+.op-grid button{padding:3px 4px;font-size:10px;text-align:center}
+.slider-row{display:grid;grid-template-columns:64px minmax(0,1fr) 54px;align-items:center;gap:6px;font-size:10.5px;color:#a1a1aa;margin-bottom:5px}
+.slider-row input[type="number"]{width:54px;padding:2px 4px;text-align:right;font-variant-numeric:tabular-nums}
+
+/* Accessible Cluster & Neuron List + Active Interventions Table */
+#inspectorScroll{overflow-y:auto;padding:8px 11px;display:flex;flex-direction:column;gap:10px}
+.subhead{font-size:10px;letter-spacing:.7px;color:#7e7e88;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center}
+#clusterDomList,#neuronDomList{display:flex;flex-wrap:wrap;gap:4px}
+.dom-chip{font-size:10px;padding:2px 6px;background:#0c0c0e;border:1px solid #25252b;color:#c4c4cc;border-radius:2px;font-variant-numeric:tabular-nums}
+.dom-chip[aria-selected="true"]{border-color:#fff;color:#fff;background:#1d1d22;font-weight:600}
+.dom-chip.intervened{border-style:dashed;border-color:#e4e4e7}
+#activeEditList{display:flex;flex-direction:column;gap:4px}
+.edit-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;background:#0e0e11;border:1px solid #27272d;border-radius:2px;font-size:10.5px}
+.edit-item b{color:#fff}
+
+/* Center Column: 60 FPS Neural MRI Canvas + Phosphor KL/Entropy Scope */
+#center{display:grid;grid-template-rows:28px 28px minmax(0,1.45fr) 25px minmax(120px,0.55fr);min-height:0;min-width:0;background:#040405}
+#modeTabs,#displayBar{display:flex;align-items:center;gap:5px;padding:0 10px;border-bottom:1px solid #18181c;overflow-x:auto;scrollbar-width:none}
+#modeTabs button,#displayBar button{padding:2px 7px;font-size:10.5px;border-color:transparent;background:none;color:#8e8e98}
+#modeTabs button[aria-selected="true"],#displayBar button[aria-pressed="true"]{border-color:#fff;color:#fff;background:#18181c}
+#mriStage{position:relative;min-height:0;margin:6px 8px 4px;border:1px solid #24242a;border-radius:4px;overflow:hidden;background:#030304;touch-action:none}
+#mriStage::after,#klStage::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.014) 0,rgba(255,255,255,.014) 1px,transparent 1px,transparent 3px)}
+#mriCanvas,#klCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#mriOverlayTop{position:absolute;top:7px;left:10px;right:10px;display:flex;justify-content:space-between;pointer-events:none;font-size:10.5px;color:#a1a1aa;z-index:2}
+#mriOverlayTop b{color:#fff}
+#hoverCard{position:absolute;z-index:4;background:rgba(7,7,9,.94);border:1px solid #3f3f46;border-radius:3px;padding:5px 8px;font-size:10.5px;color:#d4d4d8;pointer-events:none;white-space:pre;line-height:1.42;display:none}
+#klStage{position:relative;min-height:0;margin:4px 8px 6px;border:1px solid #24242a;border-radius:4px;overflow:hidden;background:#030304}
+#klOverlay{position:absolute;top:6px;left:10px;right:10px;display:flex;justify-content:space-between;pointer-events:none;font-size:10.5px;color:#9e9ea8;z-index:2;font-variant-numeric:tabular-nums}
+#klOverlay b{color:#fff}
+
+/* Right Column: Dual Baseline vs. Intervened Token Panes + Top-k Shift & VJP Saliency Table */
+#right{display:grid;grid-template-rows:25px minmax(0,0.48fr) 25px minmax(0,0.52fr) 25px minmax(145px,0.58fr);border-left:1px solid #1c1c20;min-height:0;background:#060607}
+.transcript-pane{padding:9px 11px;overflow-y:auto;font-size:11.5px;line-height:1.55;color:#d4d4d8;white-space:pre-wrap;word-break:break-word;background:#040405}
+.transcript-pane .prompt-prefix{color:#71717a}
+.tok-span{padding:0 1px;border-radius:2px}
+.tok-span.flipped{background:#ffffff;color:#000000;font-weight:700}
+.tok-span.shifted{border-bottom:1px dashed #a1a1aa}
+#shiftTableWrap{overflow-y:auto;background:#050506}
+table{width:100%;border-collapse:collapse;font-size:10.5px;font-variant-numeric:tabular-nums}
+th,td{padding:3px 8px;text-align:right;border-bottom:1px solid #141418;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+thead th{position:sticky;top:0;background:#09090b;color:#8e8e98;font-weight:500}
+.pos-delta{color:#ffffff;font-weight:600}
+.neg-delta{color:#71717a}
+
+/* Settings Modal */
+#settingsModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.74);z-index:20;place-items:center}
+#settingsModal.open{display:grid}
+.modal-box{width:min(460px,92vw);background:#0a0a0c;border:1px solid #3f3f46;border-radius:4px;padding:14px 16px}
+.modal-box h2{margin:0 0 10px;font-size:12.5px;letter-spacing:1px;color:#fff}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #1a1a1f;font-size:11px}
+
+footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 12px;border-top:1px solid #1c1c20;background:#050506;color:#8e8e98;font-size:10.5px;white-space:nowrap;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+@media (max-width:1080px){
+  main{grid-template-columns:1fr;grid-template-rows:auto 48vh auto;overflow-y:auto}
+  html,body{overflow:auto}
+  #app{height:auto;min-height:100vh}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 class="brand">O<span>/</span>LLMRI</h1>
+    <div class="sep"></div>
+    <select id="modelSelect" aria-label="Pretrained Hugging Face safetensors model"></select>
+    <button id="generateBtn" class="primary" title="Run synchronized dual-branch Baseline vs. Intervened generation (Cmd/Ctrl + Enter)">SCAN &amp; STREAM</button>
+    <button id="stopBtn" title="Abort active generation stream">STOP</button>
+    <button id="clearIntervBtn" title="Zero all active causal interventions and restore baseline dynamics">CLEAR EDITS</button>
+    <button id="shareBtn" title="Copy zero-backend reproducible #steer= URL">SHARE #steer</button>
+    <button id="exportTraceBtn" title="Export live activation &amp; VJP saliency trace JSON">EXPORT</button>
+    <button id="settingsBtn" aria-haspopup="dialog" title="Compute backend (WebGPU vs CPU Float32Array) &amp; outlier safety settings">SETTINGS</button>
+    <div id="ledger" role="status" aria-live="polite">
+      <span>BACKEND <b id="backendBadge">INIT</b></span>
+      <span>SAMPLES <b id="sampleBadge">0 / 20</b></span>
+      <span>KL <b id="klBadge">0.0000</b></span>
+    </div>
+  </header>
+
+  <div id="honesty-strip" role="note" aria-label="Scientific honesty disclaimer">
+    <span><strong>[!WARNING] Experimental Research Archive — Nothing Is Proven Here:</strong> Co-activation clusters &amp; single-layer interventions are exploratory mechanistic probes; correlation ≠ modularity and steered shifts prove no internal self-model.</span>
+    <span id="progress-pill">Ready</span>
+  </div>
+
+  <main>
+    <!-- LEFT: Prompt, Layer Strip, Causal Intervention Engine -->
+    <section id="left" aria-label="Model prompt and causal intervention controls">
+      <div class="pane-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:10.5px;color:#8e8e98">
+          <label for="promptInput">PROMPT INPUT</label>
+          <span>⌘↵ STREAM</span>
+        </div>
+        <textarea id="promptInput" spellcheck="false" aria-label="Prompt text for dual-branch generation">Once upon a time, in a quiet laboratory filled with glowing oscilloscopes, a curious scientist opened the notebook and saw</textarea>
+        <div class="row-controls">
+          <label>TOKENS <input id="maxTokensInput" type="number" min="4" max="120" value="36" style="width:52px" aria-label="Max generated tokens"></label>
+          <label>TEMP <input id="tempInput" type="number" min="0" max="1.5" step="0.1" value="0.0" style="width:50px" aria-label="Sampling temperature"></label>
+          <label>COMPONENT
+            <select id="componentSelect" aria-label="Tapped transformer component">
+              <option value="mlp">MLP Post-Act</option>
+              <option value="resid">Residual Stream</option>
+              <option value="attn">Attn Output</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="pane-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#8e8e98">
+          <span>LAYER TAP (<span id="layerLabel">L4</span>)</span>
+          <span>↑/↓ NAVIGATE</span>
+        </div>
+        <div id="layerStrip" role="tablist" aria-label="Transformer layers"></div>
+      </div>
+
+      <div id="intervenePane">
+        <div class="pane-bar">
+          <span>CAUSAL INTERVENTION ENGINE</span>
+          <span id="protectedNotice" style="color:#d4d4d8">GUARD ON</span>
+        </div>
+
+        <div id="targetInspector">
+          <div class="target-title">
+            <span>TARGET: <b id="selectedTargetLabel">Cluster C0 / Neuron 0</b></span>
+            <span class="badge" id="selectedTargetMeta">d=256</span>
+          </div>
+          <div class="op-grid" role="group" aria-label="Causal intervention operator">
+            <button id="opScaleBtn" data-op="scale" aria-pressed="true" title="Scale / Boost activation (h_i <- α h_i)">SCALE / BOOST</button>
+            <button id="opAblateBtn" data-op="ablate" aria-pressed="false" title="Ablate target to zero (h_i <- 0)">ABLATE (0)</button>
+            <button id="opClampBtn" data-op="clamp" aria-pressed="false" title="Clamp target to fixed constant (h_i <- c)">CLAMP (c)</button>
+            <button id="opSteerBtn" data-op="steering_vector" aria-pressed="false" title="Inject normalized steering vector along target subspace (h <- h + α v)">STEER (+αv)</button>
+          </div>
+          <div class="slider-row">
+            <label for="paramSlider" id="paramSliderLabel">SCALE α</label>
+            <input id="paramSlider" type="range" min="-4" max="6" step="0.1" value="2.5" aria-label="Causal intervention parameter slider">
+            <input id="paramNumber" type="number" min="-50" max="50" step="0.1" value="2.5" aria-label="Causal intervention scalar parameter">
+          </div>
+          <div style="display:flex;gap:5px;margin-top:6px">
+            <button id="applyIntervBtn" class="primary" style="flex:1">APPLY TO TARGET</button>
+            <button id="quickAblateBtn" class="danger" title="Shortcut: immediately ablate selected neuron or cluster (h_i <- 0)">h ← 0</button>
+          </div>
+        </div>
+
+        <div id="inspectorScroll">
+          <div>
+            <div class="subhead">
+              <span>CO-ACTIVATION CLUSTERS</span>
+              <button id="rebuildClustersBtn" style="padding:1px 5px;font-size:9.5px">REBUILD</button>
+            </div>
+            <div id="clusterDomList" role="listbox" aria-label="Co-activation neuron clusters" style="margin-top:5px"></div>
+          </div>
+
+          <div>
+            <div class="subhead">
+              <span>TOP SALIENCY / ACTIVE NEURONS</span>
+              <span id="vjpTargetBadge">∂logit/∂h</span>
+            </div>
+            <div id="neuronDomList" role="listbox" aria-label="Inspectable neurons" style="margin-top:5px"></div>
+          </div>
+
+          <div>
+            <div class="subhead">
+              <span>ACTIVE INTERVENTION TABLE</span>
+              <span id="activeCountBadge">0 edits</span>
+            </div>
+            <div id="activeEditList" role="list" aria-label="Active causal interventions" style="margin-top:5px"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CENTER: 60 FPS Activation / Cortical Cluster Canvas + Phosphor KL & Entropy Scope -->
+    <section id="center" aria-label="Live neural activation and cluster scope">
+      <div id="modeTabs" role="tablist" aria-label="Visualization mode">
+        <button role="tab" data-mode="grid" aria-selected="true">GRID (2D)</button>
+        <button role="tab" data-mode="circles" aria-selected="false">CIRCLE PACK (O)</button>
+        <button role="tab" data-mode="hebbian" aria-selected="false">HEBBIAN 2D (H)</button>
+        <button role="tab" data-mode="saliency" aria-selected="false">VJP SALIENCY (∂z/∂h)</button>
+        <button role="tab" data-mode="diff" aria-selected="false">CAUSAL Δh (INT − BASE)</button>
+        <button role="tab" data-mode="fft" aria-selected="false">SPECTRAL FFT (F)</button>
+      </div>
+
+      <div id="displayBar" role="toolbar" aria-label="Contrast and display controls">
+        <select id="colormapSelect" aria-label="Activation colormap" style="padding:1px 6px;font-size:10.5px">
+          <option value="phosphor">Surgical Phosphor</option>
+          <option value="signed">Signed Diverging (±)</option>
+          <option value="viridis">Viridis</option>
+        </select>
+        <button id="clipToggleBtn" aria-pressed="true" title="1–99% percentile contrast clipping">1-99% CLIP</button>
+        <button id="logToggleBtn" aria-pressed="false" title="Logarithmic magnitude compression">LOG</button>
+        <button id="zoomOutClusterBtn" title="Zoom out of nested circle cluster (Esc)" style="display:none">↑ ZOOM ROOT</button>
+        <span style="margin-left:auto;font-size:10px;color:#7e7e88">CLICK SELECT · DBL-CLICK ZOOM · SHIFT+DRAG WINDOW/LEVEL</span>
+      </div>
+
+      <div id="mriStage" role="region" aria-label="Neural activation canvas">
+        <canvas id="mriCanvas" tabindex="0" role="img" aria-label="60 FPS neural activation and cluster map"></canvas>
+        <div id="mriOverlayTop">
+          <span id="mriOverlayLeft">L4 · MLP · Grid</span>
+          <span id="mriOverlayRight">min 0.00 · max 0.00 · σ 0.00</span>
+        </div>
+        <div id="hoverCard"></div>
+      </div>
+
+      <div class="pane-bar">
+        <span>PHOSPHOR CAUSAL DIVERGENCE SCOPE — KL(P_base || P_int) &amp; ENTROPY H(P)</span>
+        <span id="fpsReadout">60 FPS</span>
+      </div>
+
+      <div id="klStage" role="region" aria-label="Per-token KL divergence oscilloscope">
+        <canvas id="klCanvas" role="img" aria-label="Live token-by-token KL divergence and Shannon entropy trace"></canvas>
+        <div id="klOverlay">
+          <span>KL(P_base ∥ P_int): <b id="klLiveVal">0.000000</b> nats · ΔLogit L2: <b id="l2LiveVal">0.0000</b></span>
+          <span>H_base: <b id="entBaseVal">0.00</b> · H_int: <b id="entIntVal">0.00</b></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Dual Synchronized Baseline vs Intervened Token Streams & Top-k Shift Table -->
+    <section id="right" aria-label="Baseline versus intervened output comparison">
+      <div class="pane-bar">
+        <span>BASELINE STREAM (UNPERTURBED P_base)</span>
+        <span id="baseTokCount">0 tok</span>
+      </div>
+      <div id="baselineTranscript" class="transcript-pane" role="log" aria-label="Unperturbed baseline token completion"></div>
+
+      <div class="pane-bar">
+        <span>INTERVENED STREAM (CAUSAL P_int)</span>
+        <span id="flipCountBadge">0 flips</span>
+      </div>
+      <div id="intervenedTranscript" class="transcript-pane" role="log" aria-label="Causally intervened token completion"></div>
+
+      <div class="pane-bar">
+        <span>TOP-K PROBABILITY SHIFTS (Δp = p_int − p_base)</span>
+        <span id="stepTimingBadge">— ms/tok</span>
+      </div>
+      <div id="shiftTableWrap" role="region" aria-label="Top-k token probability shifts">
+        <table>
+          <thead>
+            <tr>
+              <th>TOKEN</th>
+              <th>P_BASE</th>
+              <th>P_INT</th>
+              <th>ΔP</th>
+              <th>ΔLOGIT</th>
+            </tr>
+          </thead>
+          <tbody id="shiftTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="statusFooter">Initializing Web Worker &amp; sel/llmri.sel WGSL pipelines…</span>
+    <span>sel/llmri.sel → sel2metal WGSL + VJP · Zero Backend · Client-Side Device Execution</span>
+  </footer>
+
+  <!-- Settings Dialog (Manual WebGPU vs CPU Float32Array Toggle + Outlier Guard + Offline Trace Import) -->
+  <div id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-box">
+      <h2 id="settingsTitle">WORKBENCH SETTINGS</h2>
+      <div class="setting-row">
+        <div>
+          <strong style="color:#fff">Compute Backend</strong><br>
+          <span style="color:#8e8e98;font-size:10px">Defaults to WebGPU WGSL; manual CPU Float32Array fallback runs identical .sel SSA kernels</span>
+        </div>
+        <select id="backendSelect" aria-label="Compute backend toggle">
+          <option value="webgpu">WebGPU (WGSL f32)</option>
+          <option value="cpu-float32">CPU Float32Array</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div>
+          <strong style="color:#fff">Protected Outlier Neuron Guard</strong><br>
+          <span style="color:#8e8e98;font-size:10px">Skip structural norm outliers (e.g. neuron #4140) to prevent NaN/collapse</span>
+        </div>
+        <input id="protectToggle" type="checkbox" checked aria-label="Enable protected outlier neuron guard">
+      </div>
+      <div class="setting-row">
+        <div>
+          <strong style="color:#fff">Import Offline Activation Trace (.json)</strong><br>
+          <span style="color:#8e8e98;font-size:10px">Replay exported Python llmri or browser activation scans</span>
+        </div>
+        <input id="importTraceInput" type="file" accept=".json,application/json" style="font-size:10px;max-width:185px" aria-label="Import activation trace JSON">
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px;gap:8px">
+        <button id="closeSettingsBtn" class="primary">DONE</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ariaLive" class="sr" aria-live="polite"></div>
+</div>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

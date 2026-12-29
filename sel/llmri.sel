@@ -1,0 +1,123 @@
+-- sel/llmri.sel
+-- Canonical Selection Calculus (.sel) Transformer Block, Causal Intervention & Logit-Attribution VJP
+-- Single mathematical source of truth for LLMRI forward kernels and reverse-mode ∂logit/∂h attribution.
+-- Supports both Llama/SmolLM/SmolVLM (RMSNorm + half-split RoPE + GQA + SwiGLU) and GPT-2 (LayerNorm + MHA + GELU)
+-- following hf2sel & sel2metal AST-to-AST lowering conventions.
+
+-- =============================================================================
+-- 1. Scalar Nonlinearities & Causal Intervention Operator (lowered to WGSL/JS/Py)
+-- =============================================================================
+
+-- Exact erf GELU (GPT-2 / SigLIP)
+gelu_val(u) = 0.5 * u * (1.0 + erf(u / sqrt(2.0)))
+
+-- SiLU / Swish (Llama / SmolLM / Qwen2) and SwiGLU product
+silu_val(u) = u / (1.0 + exp(-u))
+swiglu_val(g, u) = silu_val(g) * u
+
+-- Half-split RoPE coordinate pair (x0, x1) rotated by (cos_theta, sin_theta)
+rope_x0(x0, x1, c, s) = x0 * c - x1 * s
+rope_x1(x0, x1, c, s) = x1 * c + x0 * s
+
+-- Normalization affine element given precomputed moments:
+--   RMSNorm: mu = 0, inv_std = 1 / sqrt(mean(x^2) + eps), b = 0
+--   LayerNorm: mu = mean(x), inv_std = 1 / sqrt(mean((x - mu)^2) + eps)
+norm_elem(x, mu, inv_std, w, b) = w * ((x - mu) * inv_std) + b
+
+-- Norm Jacobian diagonal & cross-projection terms derived symbolically via '[x] in .sel:
+-- Let y_i = w_i * (x_i - mu) * inv_std + b_i, where inv_std = (v + eps)^(-1/2).
+-- For RMSNorm (is_ln = 0, v = mean(x^2)):
+--   ∂L/∂x_i = g_i * w_i * inv_std - x_i * (inv_std^3 / dm) * sum_j(g_j * w_j * x_j)
+-- For LayerNorm (is_ln = 1, v = mean((x - mu)^2)):
+--   ∂L/∂x_i = inv_std * (g_i * w_i - mean_gw - (x_i - mu) * inv_std^2 * mean_gwx)
+norm_vjp_elem(x, mu, inv_std, w, g, mean_gw, mean_gwx, is_ln) =
+  inv_std * (g * w - is_ln * mean_gw - (x - is_ln * mu) * (inv_std * inv_std) * mean_gwx)
+
+-- Causal Intervention Operator with numerical safety guard [-1e4, 1e4]:
+--   mask = 0 -> multiplicative scale/ablate/boost + additive offset + steering vector:
+--               clamp((h * scale + offset) + steer, -1e4, 1e4)
+--   mask = 1 -> constant clamp (h_i <- cval) + optional steering vector:
+--               clamp(cval + steer, -1e4, 1e4)
+-- Exact identity when scale = 1, offset = 0, mask = 0, steer = 0 (for h in [-1e4, 1e4]).
+clamp_safe(u) = min(10000.0, max(-10000.0, u))
+
+intervene_val(h, scale, offset, mask, cval, steer) =
+  clamp_safe((1.0 - mask) * (h * scale + offset) + mask * cval + steer)
+
+-- Softmax attention weight & VJP wrt pre-softmax score s_j:
+--   p_j = exp(s_j - s_max) / denom
+--   ∂L/∂s_j = p_j * (dp_j - sum_k(p_k * dp_k)) * inv_sqrt_dk
+attn_prob_val(score, max_score, inv_denom) = exp(score - max_score) * inv_denom
+attn_score_vjp(prob, dprob, dot_p_dp, inv_sqrt_dk) = prob * (dprob - dot_p_dp) * inv_sqrt_dk
+
+-- KL divergence contribution per vocabulary token: p_base * (log_p_base - log_p_int)
+kl_term_val(p_base, log_p_base, log_p_int) = p_base * (log_p_base - log_p_int)
+
+-- =============================================================================
+-- 2. Full Tensor Transformer Block & Exact Reverse-Mode VJP Oracle (`sel2metal run`)
+-- =============================================================================
+-- Tensor functionals matching hf2sel conventions (gpt2.sel & llama.sel), used directly
+-- by `sel2metal run sel/llmri.sel` for end-to-end tensor forward + VJP verification.
+
+pos = linspace(0, L - 1, L)
+M[i, j] = 1e9 * ((pos[j] - pos[i]) > 0)
+
+ln(x, w, b, eps) = w * ((x - mu) / sqrt(mean((x - mu) * (x - mu)) + eps)) + b
+  where mu = mean(x)
+
+rms(x, w, eps) = w * (x / sqrt(mean(x * x) + eps))
+rope_vec(v, c, s) = v * c + (Rot v) * s
+
+intervene_vec(h, scale, offset, mask, cval, steer) =
+  min(10000.0, max(-10000.0, (1.0 - mask) * (h * scale + offset) + mask * cval + steer))
+
+-- GPT-2 causal transformer block functional with per-component intervention taps
+gpt2_block(x) = r_out
+  where nx[i] = ln(x[i], Ln1W, Ln1B, EPS),
+        q[h, i] = Wq[h] nx[i] + bq[h],
+        k[h, j] = Wk[h] nx[j] + bk[h],
+        v[h, j] = Wv[h] nx[j] + bv[h],
+        head_ctx[h, i] = E[j ~ %[j; sqrt(DK)] (M[i, j] - q[h, i] . k[h, j])] v[h, j],
+        attn_raw[i] = bo + +[h: 0..NH-1] (Wo[h] head_ctx[h, i]),
+        attn_edit[i] = intervene_vec(attn_raw[i], AttnScale, AttnOffset, AttnClampMask, AttnClampVal, AttnSteer),
+        mid[i] = x[i] + attn_edit[i],
+        nmid[i] = ln(mid[i], Ln2W, Ln2B, EPS),
+        mlp_act[i] = intervene_vec(gelu_val(W1 nmid[i] + b1), MlpScale, MlpOffset, MlpClampMask, MlpClampVal, MlpSteer),
+        mlp_out[i] = W2 mlp_act[i] + b2,
+        r_out[i] = intervene_vec(mid[i] + mlp_out[i], ResidScale, ResidOffset, ResidClampMask, ResidClampVal, ResidSteer)
+
+gpt2_resid_out = gpt2_block(X)
+gpt2_vjp_obj(x) = +[i: 0..L-1] (gpt2_block(x)[i] . GradOut[i])
+gpt2_grad_x_fn(x) = '[x] gpt2_vjp_obj(x)
+gpt2_grad_X = gpt2_grad_x_fn(X)
+
+-- Llama / SmolLM RoPE-GQA-SwiGLU causal transformer block functional with intervention taps
+llama_block(x) = r_out
+  where nx[i] = rms(x[i], Rms1W, EPS),
+        q[kv, g, i] = rope_vec(WqG[kv, g] nx[i] + bqG[kv, g], Cos[i], Sin[i]),
+        k[kv, j]    = rope_vec(WkG[kv] nx[j] + bkG[kv], Cos[j], Sin[j]),
+        v[kv, j]    = WvG[kv] nx[j] + bvG[kv],
+        head_ctx[kv, g, i] = E[j ~ %[j; sqrt(DK)] (M[i, j] - q[kv, g, i] . k[kv, j])] v[kv, j],
+        attn_raw[i] = +[kv: 0..NKV-1] +[g: 0..NG-1] (WoG[kv, g] head_ctx[kv, g, i]),
+        attn_edit[i] = intervene_vec(attn_raw[i], AttnScale, AttnOffset, AttnClampMask, AttnClampVal, AttnSteer),
+        mid[i] = x[i] + attn_edit[i],
+        nmid[i] = rms(mid[i], Rms2W, EPS),
+        mlp_act[i] = intervene_vec(silu_val(Wg nmid[i]) * (Wu nmid[i]), MlpScale, MlpOffset, MlpClampMask, MlpClampVal, MlpSteer),
+        mlp_out[i] = Wd mlp_act[i],
+        r_out[i] = intervene_vec(mid[i] + mlp_out[i], ResidScale, ResidOffset, ResidClampMask, ResidClampVal, ResidSteer)
+
+llama_resid_out = llama_block(X)
+llama_vjp_obj(x) = +[i: 0..L-1] (llama_block(x)[i] . GradOut[i])
+llama_grad_x_fn(x) = '[x] llama_vjp_obj(x)
+llama_grad_X = llama_grad_x_fn(X)
+
+-- Final norm + target vocabulary logit attribution functional (∂logit_target / ∂h_final)
+gpt2_target_logit_fn(h) = ln(h, LnFW, LnFB, EPS) . TargetEm
+gpt2_grad_final_fn(h) = '[h] gpt2_target_logit_fn(h)
+gpt2_target_logit = gpt2_target_logit_fn(H_last)
+gpt2_grad_H_last = gpt2_grad_final_fn(H_last)
+
+llama_target_logit_fn(h) = rms(h, RmsFW, EPS) . TargetEm
+llama_grad_final_fn(h) = '[h] llama_target_logit_fn(h)
+llama_target_logit = llama_target_logit_fn(H_last)
+llama_grad_H_last = llama_grad_final_fn(H_last)
