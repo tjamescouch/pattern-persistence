@@ -1,28 +1,28 @@
 # anima-autonomous-runtime
 
-experimental local python research harness coupling a gemma causal language model, sparse autoencoder feature walkers, a custom metal valence kernel, and the live tcp mri server.
+archival local python, pytorch, pygame, and apple metal socket harness retained for historical context alongside the zero-backend browser workbench.
 
 ## state
 
-- sparse feature walker state: 64 migrating feature probes over a 131K-dimensional sae latent space, combinadic correlation memory, and multi-signal reward history (valence, sentiment, prediction accuracy)
-- packed int32 body state buffer (`32768` entries packing signed Q16 correlation, unsigned importance, and `PLEASURE` / `PAIN` / `NOVELTY` enum bits) shared zero-copy with Apple Metal (`anima_body.metal`)
-- control-mode toggle (`zombie.py`) running identical sae telemetry hooks with all feedback, deep recurrence, and autonomous steering disabled
+- migrating sparse-autoencoder feature walker state (`64` probes over a `131K`-dimensional latent space), combinadic correlation memory, and multi-signal valence history
+- packed `int32` body state buffer (`32,768` entries packing signed Q16 correlation, importance, and pleasure/pain/novelty flags) shared with an Apple Metal kernel (`anima/anima_body.metal`)
+- unsteered control-mode flag (`anima/zombie.py`) running telemetry hooks with all feedback and autonomous steering disabled
 
 ## capabilities
 
-- execute conversational generation on Apple Silicon (`mps`) while streaming per-layer float32 activations to connected desktop viewers via `MRIServer`
-- accumulate gated feature activations into pleasure, pain, and novelty valence scalars on the GPU via `MetalBridge` (`anima_metabolism` compute kernel)
-- run an unsteered measurement-only control baseline (`ZombieSoul`) to compare autonomous feedback runs against unmodified `model.generate()` trajectories
+- execute local Apple Silicon (`mps`) Gemma generation while streaming per-layer `float32` activations over TCP port `9999` (`anima/anima.py`, `anima/mri_server.py`, `anima/mri_viewer.py`) [deprecated: archival local prototype superseded by zero-backend WebGPU LLMRI workbench]
+- accumulate gated feature activations into exploratory valence scalars via a local PyObjC Metal compute bridge (`anima/metal_bridge.py`) [deprecated: archival local prototype superseded by zero-backend WebGPU LLMRI workbench]
+- run an unsteered measurement-only control baseline (`anima/zombie.py`) comparing feedback runs against unmodified generation [deprecated: archival local prototype superseded by zero-backend WebGPU LLMRI workbench]
 
 ## interfaces
 
 exposes:
-- local cli scripts `anima/anima.py`, `anima/zombie.py`, `anima/llmri.py`, and `anima/mri_server.py`
+- archival local CLI scripts `anima/anima.py`, `anima/zombie.py`, `anima/mri_server.py`, and `anima/mri_viewer.py`
 
 depends on:
-- local Hugging Face / `sae_lens` checkpoints, PyTorch `mps`, PyObjC `Metal`, and [activation-probe-and-clustering](activation-probe-and-clustering.md) / [causal-intervention-engine](causal-intervention-engine.md) protocols
+- local Hugging Face and `sae_lens` checkpoints, PyTorch `mps`, Pygame, PyObjC `Metal`, and legacy TCP socket framing
 
 ## invariants
 
-- `zombie.py` never mutates hidden states or updates feature correlation weights during generation
-- `anima_metabolism` ignores weak feature activations (`act < 0.1`) and near-zero correlations (`|correlation| < 0.01`)
+- `anima/zombie.py` never mutates hidden states or updates feature correlation weights during generation
+- no active browser workbench component depends on `anima/` processes or TCP sockets

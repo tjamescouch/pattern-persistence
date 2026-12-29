@@ -1,39 +1,35 @@
 # activation-probe-and-clustering
 
-captures per-layer transformer activations, compresses traces, groups neurons into co-activation hierarchies and sparse autoencoder features, and computes symbolic attribution saliency.
+per-layer transformer activation tapping, online hierarchical co-activation clustering, and symbolic `.sel` gradient attribution saliency.
 
 ## state
 
-- activation traces (`ActivationTrace` and `MRIScan`): layer index, component tag (`resid`, `attn`, `mlp`), token indices, float32 activation slices, and summary statistics (`min`, `max`, `mean`, `std`)
-- fast tensor transform (`FTT`) archives: symmetric per-token int8 quantized `ftt_data.bin`, float32 `scales.pt`, and `meta.json` shape descriptors
-- rolling observation window (up to 200-500 token activation vectors per selected layer) for correlation matrix estimation
-- hierarchical cluster tree (`CircleNode` hierarchy and `HebbianLayout` 2d coordinates): pairwise pearson/cosine correlation distance `1 - |corr|`, average-linkage agglomerative clusters, and nested circle-packing radii
-- sparse autoencoder (`SparseAutoencoder`) weights (`encoder`, `decoder`) with per-feature mean activation, L0 sparsity, and top activating tokens
-- gpu storage buffers holding live residual stream, attention output, and mlp post-nonlinearity activations plus symbolic `.sel` vector-jacobian product (`∂logit/∂h`) saliency maps (`viewer/model_runner.mjs`)
+- tapped GPU storage buffers (and typed `float32` views) holding per-layer residual stream (`resid`), attention output (`attn`), and MLP post-nonlinearity (`mlp`) activations plus symbolic `.sel` reverse-mode (`∂logit/∂h`) saliency maps
+- rolling observation window (`200..500` token activation vectors per selected layer) for online correlation estimation
+- hierarchical cluster tree and `2`D cortical topology: pairwise Pearson/cosine correlation distance (`1 - |corr|`), average-linkage agglomerative clusters with nested circle-packing radii, and online Oja/PCA `2`D Hebbian coordinates
+- offline archive structures: `int8`-quantized Fast Tensor Transform (`FTT`) corpus files and trained `SparseAutoencoder` encoder/decoder weights
 
 ## capabilities
 
-- hook transformer blocks in python (`ActivationTracer`, `LLMRI`) to record batch corpus traces to `.pt` or stream live last-token float32 scans over length-prefixed tcp json (`MRIServer` port 9999) [partial: python `ActivationTracer` hooks llama-style `model.model.layers` `mlp` and `self_attn`; browser `WebGPURunner` and `CpuFloat32Runner` tap both llama-style and gpt2-style `resid`, `attn`, and `mlp`]
-- quantize and memory-map large activation corpora on disk via `FTT_Writer` and `FTT_Loader` without exhausting host ram
-- train L1-penalized ReLU sparse autoencoders (`llmri features train-sae`) and summarize top-activating tokens per latent coordinate
-- compute pairwise neuron co-activation correlation matrices across >= 20 observed tokens and build nested average-linkage hierarchical clusters (`HierarchicalCirclePack`) and 2d co-activation projections (`HebbianLayout`)
-- tap per-layer residual streams, attention outputs, and mlp neuron activations directly inside webgpu storage buffers with zero host copy unless inspected
-- import and export json activation traces in the browser (`export_trace` / `import_trace`) for offline replay and cross-runtime comparison
-- compute exact single-step per-neuron attribution saliency (`∂logit_target / ∂h_layer`) in-browser via symbolic `.sel` reverse-mode VJP kernels lowered to wgsl (`viewer/llmri_wgsl.mjs`)
-- update online cosine and pearson co-activation hierarchical clustering and Oja 2d Hebbian layouts incrementally in the worker (`viewer/clustering.mjs`) as tokens stream
+- tap per-layer residual streams, attention outputs, and MLP neuron activations across both `Llama`-style and `GPT-2`-style architectures directly inside WebGPU storage buffers with zero host copy until inspected
+- compute exact single-step per-neuron attribution saliency (`∂logit_target / ∂h_layer`) in-browser via symbolic `.sel` reverse-mode vector-Jacobian product kernels lowered to WGSL
+- update online cosine and Pearson co-activation hierarchical circle-packing trees (`>= 20` token observations) and `2`D Oja Hebbian layouts (`>= 10` token observations) incrementally in the Web Worker as tokens stream
+- export and import JSON activation traces in the browser for offline replay and cross-runtime comparison
+- quantize offline activation corpora via `FTT` and train L1-penalized ReLU sparse autoencoders in the Python CLI (`llmri features train-sae`)
+- stream live last-token `float32` scans over TCP port `9999` from the local Python `anima/mri_server.py` harness [deprecated: archival local prototype superseded by zero-backend WebGPU LLMRI workbench]
+- project live WebGPU residual streams through pretrained cross-layer Sparse Autoencoder (SAE) feature dictionaries in-browser to inspect monosemantic feature activations alongside co-activation clusters [not-implemented: cross-layer sparse autoencoder (SAE) feature dictionary projection & monosemantic feature clamping on WebGPU]
 
 ## interfaces
 
 exposes:
-- python `ActivationTracer`, `FTT_Writer` / `FTT_Loader`, `SparseAutoencoder`, `HierarchicalCirclePack`, `HebbianLayout`, and `MRIServer` tcp stream (`[uint32 length][json body]`)
-- `llmri trace activations`, `llmri stats weights`, `llmri stats activations`, and `llmri features` cli subcommands
-- browser probe API returning typed float32 views of tapped layer activations, VJP saliency vectors, and serialized cluster dendrogram nodes
+- browser worker probe protocol returning typed `float32` views of tapped layer activations, symbolic saliency vectors, serialized circle-pack dendrograms, `2`D Hebbian coordinates, and JSON trace import/export payloads
+- offline Python `llmri trace`, `llmri stats`, and `llmri features` CLI subcommands
 
 depends on:
-- [webgpu-model-runner](webgpu-model-runner.md) forward pass hooks and gpu storage buffers
+- [webgpu-model-runner](webgpu-model-runner.md) forward pass hooks and GPU storage buffers
 
 ## invariants
 
 - zero-variance neurons have their normalization divisor clamped to `1.0` so correlation matrices never produce `NaN` or `Inf`
-- clustering requires at least 20 activation observations for hierarchical circle packing (`10` for 2d hebbian projection) before replacing the default grid layout
-- tapping activations in passive mode never mutates forward-pass hidden states or alters output logits
+- hierarchical circle packing waits for at least `20` activation observations (`10` for `2`D Hebbian projection) before replacing the deterministic `2`D grid layout
+- passive activation tapping never mutates forward-pass hidden states or alters output logits
