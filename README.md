@@ -5,6 +5,8 @@
 
 **Live Zero-Backend WebGPU Workbench:** [**https://tjamescouch.github.io/pattern-persistence/**](https://tjamescouch.github.io/pattern-persistence/) — stream real Hugging Face `safetensors` models off-thread in your browser, watch 60 FPS residual/MLP heatmaps and co-activation circle-packing clusters form live, apply mid-generation causal interventions (`Scale/Boost`, `Ablate`, `Clamp`, `Steering Vector`), and measure per-token `KL(P_base || P_int)` divergence and symbolic `.sel` `∂logit/∂h` VJP saliency with zero server backend.
 
+![LLMRI Zero-Backend WebGPU Workbench](viewer/hero.png)
+
 A toolkit for visualizing and intervening on transformer activations during inference—both in the zero-backend `.sel`-to-WebGPU browser workbench (`viewer/`) and via the original local Python PyTorch socket probes (`llmri/` and `anima/`).
 
 ## Overview
