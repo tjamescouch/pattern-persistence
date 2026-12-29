@@ -1,34 +1,34 @@
 # webgpu-model-runner
 
-loads causal transformer weights and executes autoregressive forward passes in python today and inside an off-thread browser webgpu worker via `.sel`-lowered wgsl shaders.
+chunked hugging face `safetensors` streamer and off-thread `.sel`-lowered webgpu and cpu transformer execution engine.
 
 ## state
 
-- loaded model metadata: model identifier, parameter count, layer count, hidden dimension (`d_model`), vocabulary size, and per-layer component shapes (`attention_q`, `attention_k`, `attention_v`, `attention_o`, `mlp_in`, `mlp_out`)
+- loaded model metadata: model identifier, parameter count, layer count, hidden dimension, vocabulary size, and per-layer projection shapes (`attention_q`, `attention_k`, `attention_v`, `attention_o`, `mlp_in`, `mlp_out`)
 - tokenizer vocabulary, merge table, and special token identifiers (`pad_token_id`, `eos_token_id`)
-- kv-cache buffers and per-layer weight tensors resident on the active compute device (`cuda`, `mps`, `cpu`, or browser `GPUDevice` storage buffers in `viewer/model_runner.mjs`)
-- worker execution state: model loading progress, active generation abort token, and device backend (`webgpu` default with automatic and manual Settings toggle for `cpu-float32` fallback)
+- KV-cache buffers and per-layer weight tensors resident in browser `GPUDevice` storage buffers (or `Float32Array` worker fallback buffers)
+- worker execution state: chunked download progress, active generation abort token, and compute backend (`webgpu` default with automatic and manual Settings override for `cpu-float32` fallback)
 
 ## capabilities
 
-- load hugging face causal language models (`LLaMA`-style `model.model.layers` and `GPT`-style `transformer.h`) in python with inferred layer structure and weight norm summaries
-- fetch hugging face `safetensors` shards (`TinyLLama`, `SmolLM2`, `GPT-2`, `SmolVLM` text decoder) directly in the browser using chunked streaming reads and browser Cache API storage without blocking the main ui thread (`viewer/safetensors.mjs`)
-- compile transformer block `.sel` programs (`sel/llmri.sel`) lowered via `hf2sel` conventions and `sel2metal` AST-to-AST passes into webgpu wgsl compute pipelines (`viewer/llmri_wgsl.mjs`) inside a dedicated web worker (`viewer/worker.mjs`)
-- execute autoregressive token generation step-by-step in float32 on webgpu, emitting per-step logits and tapped layer buffers over structured worker messages
-- fall back automatically (or via manual Settings toggle) to deterministic float32 cpu typed-array execution (`CpuFloat32Runner`) inside the web worker when `navigator.gpu` is unavailable or adapter initialization fails
+- stream `BF16`, `F16`, and `F32` Hugging Face `safetensors` shards (`TinyLlama`, `SmolLM2`, `GPT-2`, `SmolVLM` text decoder) directly in the browser using bounded chunked reads and browser Cache API storage without blocking the UI thread
+- compile `.sel` transformer block programs (`sel/llmri.sel`) into WebGPU WGSL compute pipelines inside a dedicated Web Worker
+- execute autoregressive token generation step-by-step in `float32` on WebGPU, emitting per-step vocabulary logits and tapped layer activation buffers over structured worker messages
+- fall back automatically (or via manual Settings toggle) to deterministic `float32` CPU typed-array execution inside the Web Worker when WebGPU is unavailable
+- load Hugging Face causal language models (`Llama`-style and `GPT`-style) in the offline Python archive for reference verification and weight-norm inspection
 
 ## interfaces
 
 exposes:
-- python `load_model(model_id, device)` returning `LoadedModel(model, tokenizer, info)` and `llmri model info` cli command
-- worker rpc messages `load_model`, `set_backend`, `step_token`, `generate_stream`, `abort_generation`, and `read_activation_tap`
+- Web Worker command messages for model loading, backend switching, single-token stepping, streaming generation, generation abort, and activation tap readback
+- Python reference loader (`load_model`) and `llmri model info` CLI command
 
 depends on:
-- hugging face model `config.json`, `tokenizer.json`, and `model.safetensors` artifacts
-- `hf2sel` conventions and `sel2metal` shader lowering toolchain (`src/lower_sel.py`) for wgsl kernel generation
+- Hugging Face `config.json`, `tokenizer.json`, and `model.safetensors` artifacts
+- `hf2sel` conventions and `sel2metal` shader lowering toolchain (`src/lower_sel.py`)
 
 ## invariants
 
-- forward inference executes inside `viewer/worker.mjs` and never blocks the browser main thread
+- forward inference executes inside the Web Worker and never blocks the browser main thread
 - `pad_token_id` defaults to `eos_token_id` whenever the tokenizer omits an explicit padding token
-- baseline unsteered logits match between webgpu wgsl execution and cpu float32 reference within `< 1e-4` max absolute error
+- baseline unsteered logits match between WebGPU WGSL execution and the `float32` reference oracle within `< 1e-4` maximum absolute error
