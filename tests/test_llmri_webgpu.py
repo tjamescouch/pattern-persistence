@@ -16,11 +16,15 @@ import sys
 import numpy as np
 import pytest
 
+import importlib.util
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "llmri"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from llmri import _sel_gen as sel_gen  # noqa: E402
+_sel_spec = importlib.util.spec_from_file_location("_sel_gen", ROOT / "llmri" / "llmri" / "_sel_gen.py")
+sel_gen = importlib.util.module_from_spec(_sel_spec)
+_sel_spec.loader.exec_module(sel_gen)
+
 import chrome_harness  # noqa: E402
 import reference_oracle as ref  # noqa: E402
 
